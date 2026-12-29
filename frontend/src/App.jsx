@@ -35,6 +35,9 @@ function App() {
   const [selectedLocation, setSelectedLocation] = useState(null);
 
   const selectedLocationMarker = useRef(null);
+  const selectedRequest = requests.find(
+  (item) => String(item.request_id) === String(selectedRequestId)
+);
 
   // -----------------------------------
   // 1. Initialize Mapbox
@@ -573,89 +576,178 @@ function App() {
   // -----------------------------------
   // 3. Find Nearest Units
   // -----------------------------------
-  const findNearestUnits = async () => {
-    if (!selectedRequestId) {
-      setError("Please select a service request.");
-      return;
-    }
+  // const findNearestUnits = async () => {
+  //   if (!selectedRequestId) {
+  //     setError("Please select a service request.");
+  //     return;
+  //   }
 
-    try {
-      setLoading(true);
-      setError("");
+  //   try {
+  //     setLoading(true);
+  //     setError("");
 
-      // Clear previous results
-      setCandidates([]);
-      setUnits([]);
-      setRouteGeometry(null);
-      setRequestLocation(null);
-      setServiceZone(null);
-      setBufferGeometry(null);
+  //     // Clear previous results
+  //     setCandidates([]);
+  //     setUnits([]);
+  //     setRouteGeometry(null);
+  //     setRequestLocation(null);
+  //     setServiceZone(null);
+  //     setBufferGeometry(null);
 
-      const response = await fetch(
-        `${API_BASE}/v1/dispatch/rank`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            request_id: Number(selectedRequestId),
-            radiusKm: Number(radiusKm),
-          }),
-        }
+  //     const response = await fetch(
+  //       `${API_BASE}/v1/dispatch/rank`,
+  //       {
+  //         method: "POST",
+  //         headers: {
+  //           "Content-Type": "application/json",
+  //         },
+  //         body: JSON.stringify({
+  //           request_id: Number(selectedRequestId),
+  //           radiusKm: Number(radiusKm),
+  //         }),
+  //       }
+  //     );
+
+  //     const result = await response.json();
+  //     console.log("Route GeoJSON:", result.route);
+  //     console.log("Route Geometry:", result.route?.geometry);
+
+  //     if (!response.ok) {
+  //       throw new Error(
+  //         result.detail || "Unable to find nearest units"
+  //       );
+  //     }
+
+  //     // Stage 1: PostGIS Candidates (Maximum 10)
+  //     const candidateList = (result.candidates || []).slice(0, 10);
+
+  //     setCandidates(candidateList);
+  //     setTotalCandidates(candidateList.length);
+
+  //     // Stage 2: OSRM Ranked Units (Top 5)
+  //     setUnits(result.ranked_units || []);
+  //     setTotalRanked(result.total_ranked || 0);
+
+  //     // Request Location
+  //     setRequestLocation(result.request_location || null);
+
+  //     // Service Zone Geometry
+  //     setServiceZone(result.service_zone || null);
+
+  //     // Search Radius Buffer Geometry
+  //     setBufferGeometry(result.buffer_geometry || null);
+
+  //     // Best Unit Route
+  //     setRouteGeometry(result.route?.geometry || null);
+
+  //     // Move Map to Selected Request
+  //     if (map.current && result.request_location) {
+  //       map.current.flyTo({
+  //         center: [
+  //           result.request_location.lon,
+  //           result.request_location.lat,
+  //         ],
+  //         zoom: 13,
+  //         essential: true,
+  //       });
+  //     }
+
+  //   } catch (err) {
+  //     console.error(err);
+  //     setError(err.message || "Unable to fetch units");
+  //   } finally {
+  //     setLoading(false);
+  //   }
+  // };
+
+
+const findNearestUnits = async () => {
+  if (!selectedRequest) {
+    setError("Please select a service request.");
+    return;
+  }
+
+  const lat = Number(selectedRequest.latitude);
+  const lon = Number(selectedRequest.longitude);
+
+  if (
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lon) ||
+    lat < -90 ||
+    lat > 90 ||
+    lon < -180 ||
+    lon > 180
+  ) {
+    setError("Invalid service request coordinates.");
+    return;
+  }
+
+  try {
+    setLoading(true);
+    setError("");
+
+    setCandidates([]);
+    setUnits([]);
+    setRouteGeometry(null);
+    setRequestLocation(null);
+    setServiceZone(null);
+    setBufferGeometry(null);
+
+    const response = await fetch(
+      `${API_BASE}/v1/dispatch/rank`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          lat,
+          lon,
+          radiusKm: Number(radiusKm),
+        }),
+      }
+    );
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(
+        result.detail || "Unable to find nearest units"
       );
-
-      const result = await response.json();
-      console.log("Route GeoJSON:", result.route);
-      console.log("Route Geometry:", result.route?.geometry);
-
-      if (!response.ok) {
-        throw new Error(
-          result.detail || "Unable to find nearest units"
-        );
-      }
-
-      // Stage 1: PostGIS Candidates (Maximum 10)
-      const candidateList = (result.candidates || []).slice(0, 10);
-
-      setCandidates(candidateList);
-      setTotalCandidates(candidateList.length);
-
-      // Stage 2: OSRM Ranked Units (Top 5)
-      setUnits(result.ranked_units || []);
-      setTotalRanked(result.total_ranked || 0);
-
-      // Request Location
-      setRequestLocation(result.request_location || null);
-
-      // Service Zone Geometry
-      setServiceZone(result.service_zone || null);
-
-      // Search Radius Buffer Geometry
-      setBufferGeometry(result.buffer_geometry || null);
-
-      // Best Unit Route
-      setRouteGeometry(result.route?.geometry || null);
-
-      // Move Map to Selected Request
-      if (map.current && result.request_location) {
-        map.current.flyTo({
-          center: [
-            result.request_location.lon,
-            result.request_location.lat,
-          ],
-          zoom: 13,
-          essential: true,
-        });
-      }
-
-    } catch (err) {
-      console.error(err);
-      setError(err.message || "Unable to fetch units");
-    } finally {
-      setLoading(false);
     }
-  };
+
+    const candidateList = (result.candidates || []).slice(0, 10);
+
+    setCandidates(candidateList);
+    setTotalCandidates(result.total_candidates || 0);
+
+    setUnits(result.ranked_units || []);
+    setTotalRanked(result.total_ranked || 0);
+
+    setRequestLocation(result.request_location || null);
+    setServiceZone(result.service_zone || null);
+    setBufferGeometry(result.buffer_geometry || null);
+    setRouteGeometry(result.route?.geometry || null);
+
+    if (map.current && result.request_location) {
+      map.current.flyTo({
+        center: [
+          result.request_location.lon,
+          result.request_location.lat,
+        ],
+        zoom: 13,
+        essential: true,
+      });
+    }
+
+  } catch (err) {
+    console.error(err);
+    setError(err.message || "Unable to fetch units");
+  } finally {
+    setLoading(false);
+  }
+};
+
 
 
   // -----------------------------------
@@ -980,7 +1072,8 @@ function App() {
             disabled={
               loading ||
               loadingRequests ||
-              !selectedRequestId ||
+              // !selectedRequestId ||
+              !selectedRequest ||
               !radiusKm ||
               Number(radiusKm) <= 0
             }

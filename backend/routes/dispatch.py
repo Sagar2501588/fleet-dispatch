@@ -17,16 +17,27 @@ router = APIRouter(
 )
 
 
+# class DispatchRequest(BaseModel):
+#     model_config = ConfigDict(populate_by_name=True)
+
+#     request_id: int
+#     radius_km: float = Field(
+#         default=5,
+#         alias="radiusKm",
+#         gt=0
+#     )
+
 class DispatchRequest(BaseModel):
     model_config = ConfigDict(populate_by_name=True)
 
-    request_id: int
+    lat: float = Field(..., ge=-90, le=90)
+    lon: float = Field(..., ge=-180, le=180)
+
     radius_km: float = Field(
         default=5,
         alias="radiusKm",
         gt=0
     )
-
 
 def parse_geojson(value):
     if value is None:
@@ -47,45 +58,46 @@ def rank_units(request: DispatchRequest):
         # STEP 1: Fetch request, service zone and buffer
 
         request_query = text("""
-            SELECT
-                sr.id_0 AS request_id,
+    WITH request_location AS (
+        SELECT ST_SetSRID(
+            ST_MakePoint(:lon, :lat),
+            4326
+        ) AS geom
+    )
 
-                ST_X(sr.geom) AS longitude,
-                ST_Y(sr.geom) AS latitude,
+    SELECT
+        ST_X(r.geom) AS longitude,
+        ST_Y(r.geom) AS latitude,
 
-                sz.id AS zone_id,
-                sz.zone_name AS zone_name,
+        sz.id AS zone_id,
+        sz.zone_name AS zone_name,
 
-                ST_AsGeoJSON(sz.geom) AS zone_geometry,
+        ST_AsGeoJSON(sz.geom) AS zone_geometry,
 
-                ST_AsGeoJSON(
-                    ST_Buffer(
-                        sr.geom::geography,
-                        :radius_m
-                    )::geometry
-                ) AS buffer_geometry
+        ST_AsGeoJSON(
+            ST_Buffer(
+                r.geom::geography,
+                :radius_m
+            )::geometry
+        ) AS buffer_geometry
 
-            FROM public.service_requests sr
+    FROM request_location r
 
-            LEFT JOIN LATERAL (
-                SELECT
-                    id,
-                    zone_name,
-                    geom
-                FROM public.service_zones
-                WHERE ST_Contains(geom, sr.geom)
-                LIMIT 1
-            ) sz ON TRUE
-
-            WHERE sr.id_0 = :request_id
-        """)
+    LEFT JOIN LATERAL (
+        SELECT id, zone_name, geom
+        FROM public.service_zones
+        WHERE ST_Contains(geom, r.geom)
+        LIMIT 1
+    ) sz ON TRUE
+""")
 
         with engine.connect() as connection:
 
             request_result = connection.execute(
                 request_query,
                 {
-                    "request_id": request.request_id,
+                    "lat": request.lat,
+                    "lon": request.lon,
                     "radius_m": radius_m
                 }
             ).mappings().first()
@@ -116,10 +128,11 @@ def rank_units(request: DispatchRequest):
 
             candidates_query = text("""
                 WITH request_location AS (
-                    SELECT geom
-                    FROM public.service_requests
-                    WHERE id_0 = :request_id
-                )
+    SELECT ST_SetSRID(
+        ST_MakePoint(:lon, :lat),
+        4326
+    ) AS geom
+)
 
                 SELECT
                     u.id,
@@ -160,7 +173,8 @@ def rank_units(request: DispatchRequest):
             result = connection.execute(
                 candidates_query,
                 {
-                    "request_id": request.request_id,
+                    "lat": request.lat,
+                    "lon": request.lon,
                     "radius_m": radius_m
                 }
             )
@@ -195,7 +209,6 @@ def rank_units(request: DispatchRequest):
 
         common_response = {
             "status": "success",
-            "request_id": request.request_id,
 
             "request_location": {
                 "lat": request_lat,
@@ -212,17 +225,10 @@ def rank_units(request: DispatchRequest):
         # STEP 4: Handle no candidates
 
         if not candidates:
-            return {
-                **common_response,
-                "message": (
-                    "No available units found within the given radius"
-                ),
-                "total_candidates": 0,
-                "total_ranked": 0,
-                "candidates": [],
-                "ranked_units": [],
-                "route": None
-            }
+            raise HTTPException(
+                status_code=404,
+                detail="No available units found within the given radius"
+            )
 
         # STEP 5: OSRM road distance and ETA
 
