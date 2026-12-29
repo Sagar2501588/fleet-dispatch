@@ -11,7 +11,7 @@ router = APIRouter(
 
 
 @router.get("")
-@limiter.limit("10/minute")
+@limiter.limit("1/minute")
 async def geocode(
     request: Request,
     q: str | None = Query(default=None),
