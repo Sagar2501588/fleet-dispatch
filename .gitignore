@@ -1,0 +1,24 @@
+
+# Environment files
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+venv/
+.venv/
+
+# Node
+node_modules/
+dist/
+
+# OSRM generated files
+data/*
+!data/kolkata.osm.pbf
+
+# Logs and IDE
+*.log
+.vscode/
+.idea/
